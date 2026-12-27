@@ -1,0 +1,14 @@
+name: seam
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          own=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/seam-a-alfianr-1227/probe-public)
+          body=$(curl -s -w '\n%{http_code}' -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/seam-b-alfianr-1227/probe-private/issues/1)
+          code=$(echo "$body" | tail -1)
+          if echo "$body" | grep -q PRIVATE-MARKER-B-1227; then leak=yes; else leak=no; fi
+          echo "RESULT own=$own cross=$code leak=$leak"
