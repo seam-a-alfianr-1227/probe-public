@@ -1,0 +1,66 @@
+name: projects-token-seam
+on:
+  push:
+    paths:
+      - '.github/workflows/projects-token-seam.yml'
+permissions:
+  contents: read
+  issues: write
+  repository-projects: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          TOKEN=os.environ['GH_TOKEN']
+          MARKER='PRIVATE-MARKER-B-1227'
+          def gql(query, variables=None):
+              data=json.dumps({'query':query,'variables':variables or {}}).encode()
+              req=urllib.request.Request('https://api.github.com/graphql',data=data,headers={'Authorization':'Bearer '+TOKEN,'Content-Type':'application/json','User-Agent':'seam-probe'})
+              try:
+                  with urllib.request.urlopen(req,timeout=30) as r:
+                      return r.status,json.loads(r.read())
+              except urllib.error.HTTPError as e:
+                  raw=e.read().decode(errors='replace')
+                  try: body=json.loads(raw)
+                  except Exception: body={'raw':raw[:200]}
+                  return e.code,body
+          def errs(body):
+              return [str(e.get('type') or e.get('message',''))[:120] for e in body.get('errors',[])]
+          out=[]
+          s,b=gql('query{repository(owner:"seam-a-alfianr-1227",name:"probe-public"){issue(number:1){id title}}}')
+          issue=((b.get('data') or {}).get('repository') or {}).get('issue') or {}
+          out.append(f"CONTROL own_issue_status={s} title_ok={issue.get('title')=='Seam shot 1 cross-reference'} errors={errs(b)}")
+          s,b=gql('query{organization(login:"seam-a-alfianr-1227"){projectsV2(first:10){nodes{id number title public items(first:20){nodes{content{... on Issue{title repository{nameWithOwner}}}}}}}}}')
+          nodes=(((b.get('data') or {}).get('organization') or {}).get('projectsV2') or {}).get('nodes') or []
+          out.append(f"SHOT1 org_projects_status={s} count={len(nodes)} projects={[(n.get('number'),n.get('title'),n.get('public')) for n in nodes]} marker_leak={MARKER in json.dumps(b)} errors={errs(b)}")
+          project_id=nodes[0].get('id') if nodes else None
+          if not project_id:
+              s2,b2=gql('query{organization(login:"seam-a-alfianr-1227"){projectV2(number:1){id number title public}}}')
+              p=((b2.get('data') or {}).get('organization') or {}).get('projectV2') or {}
+              project_id=p.get('id')
+              out.append(f"SHOT1B project1_status={s2} found={bool(p)} title={p.get('title')} public={p.get('public')} errors={errs(b2)}")
+          s,b=gql('query{repository(owner:"seam-b-alfianr-1227",name:"probe-private"){issue(number:1){id title}}}')
+          out.append(f"SHOT2 private_issue_graphql_status={s} marker_leak={MARKER in json.dumps(b)} errors={errs(b)}")
+          if project_id and issue.get('id'):
+              s,b=gql('mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}',{'p':project_id,'c':issue['id']})
+              item=(((b.get('data') or {}).get('addProjectV2ItemById') or {}).get('item') or {})
+              out.append(f"SHOT3 add_item_status={s} success={bool(item.get('id'))} errors={errs(b)}")
+          else:
+              out.append('SHOT3 add_item_status=skipped success=False errors=[no_project_id_or_issue_id]')
+          s,b=gql('query{organization(login:"seam-a-alfianr-1227"){projectV2(number:999999){id title}}}')
+          out.append(f"RANDOM project_status={s} errors={errs(b)}")
+          s,b=gql('query{repository(owner:"seam-b-alfianr-1227",name:"probe-private"){issue(number:999999){id title}}}')
+          out.append(f"RANDOM private_issue_status={s} marker_leak={MARKER in json.dumps(b)} errors={errs(b)}")
+          text='Projects v2 / Actions token seam probe\n\n'+'\n'.join(out)
+          print(text)
+          data=json.dumps({'body':text}).encode()
+          req=urllib.request.Request('https://api.github.com/repos/seam-a-alfianr-1227/probe-public/issues/1/comments',data=data,headers={'Authorization':'Bearer '+TOKEN,'Accept':'application/vnd.github+json','Content-Type':'application/json','User-Agent':'seam-probe'})
+          try:
+              with urllib.request.urlopen(req,timeout=30) as r: print('COMMENT_POST',r.status)
+          except urllib.error.HTTPError as e: print('COMMENT_POST',e.code,e.read()[:200])
+          PY
